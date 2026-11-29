@@ -6,7 +6,7 @@ import { pkillGuard } from './guards'
 import { relayGuard } from './relay'
 
 // The agent-fleet plugin: the hud below, relayGuard (relay.ts) for the astra and sol agents, and
-// pkillGuard (guards.ts), which denies `pkill -f` in every session.
+// pkillGuard (guards.ts), which denies `pkill -f` and `pgrep -f` in every session.
 //
 // The hud is a heads-up display of quota and machines. collect.py writes one shared snapshot file
 // for every session (a flock and a TTL make N sessions cost one collection per TTL); each
