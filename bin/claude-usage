@@ -10,6 +10,11 @@ this reads. That covers every surface the account spends on (other machines, cla
 The Fable week is the `weekly_scoped` limit with model Fable: a separate cap, and Fable is refused
 at 100% while other models still run. Each reading is copied to <home>/usage-probe.json for
 claude-auto, so run this from cron every 10-30 min on each machine that spends the accounts.
+
+An account that is logged in but can no longer report its usage (a cancelled subscription, a
+revoked login) prints `<acct> FAILED <why>` on stderr and makes the exit code 1. When the probe ran
+and fetched nothing (NoFetch), the failure is left in <home>/usage-probe-failed.json, removed at
+the next reading that works: claude-auto stops picking the account while that file is there.
 """
 import datetime
 import json
@@ -51,6 +56,11 @@ def epoch(iso: str | None) -> float | None:
     return datetime.datetime.fromisoformat(iso).timestamp() if iso else None
 
 
+class NoFetch(RuntimeError):
+    """`claude -p /usage` ran on the account and fetched no limits: the account cannot report its
+    usage. A timeout or a crash of the probe is not this, and says nothing about the account."""
+
+
 def refresh(acct: str) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
     if acct != "A":
@@ -59,11 +69,16 @@ def refresh(acct: str) -> dict:
     r = subprocess.run(["claude", "-p", "/usage", "--setting-sources", "project", "--strict-mcp-config",
                         "--no-session-persistence"], env=env, capture_output=True, text=True,
                        timeout=120, cwd=HOME, stdin=subprocess.DEVNULL)
-    c = json.loads(config(acct).read_text()).get("cachedUsageUtilization") or {}
+    cfg = json.loads(config(acct).read_text())
+    c = cfg.get("cachedUsageUtilization") or {}
     # /usage reuses a recent fetch instead of refetching, so "fresh" means at most 15 min old.
     if (c.get("fetchedAtMs") or 0) / 1000 < t0 - 900:
-        raise RuntimeError(f"account {acct}: /usage left no fetch from the last 15 min (rc {r.returncode}): "
-                           f"{(r.stdout + r.stderr).strip()[-300:]}")
+        # Claude Code's profile of the account says so when its subscription has ended (the
+        # profile is refetched about daily, so the first failures after a cancellation lack it).
+        if cfg["oauthAccount"].get("billingType") == "none":
+            raise NoFetch(f"account {acct}: no active subscription (its profile says billingType none)")
+        raise NoFetch(f"account {acct}: /usage left no fetch from the last 15 min (rc {r.returncode}): "
+                      f"{(r.stdout + r.stderr).strip()[-300:]}")
     lim = {(l["kind"], ((l.get("scope") or {}).get("model") or {}).get("display_name")): l
            for l in c["utilization"]["limits"]}
     week = lim[("weekly_all", None)]
@@ -73,6 +88,7 @@ def refresh(acct: str) -> dict:
                "fable": fable["percent"] if fable else None,
                "fable_reset": epoch(fable["resets_at"]) if fable else None}
     (ACCOUNTS[acct] / "usage-probe.json").write_text(json.dumps(reading) + "\n")
+    (ACCOUNTS[acct] / "usage-probe-failed.json").unlink(missing_ok=True)
     return reading
 
 
@@ -86,6 +102,9 @@ def main():
             u = f.result()
         except Exception as e:  # one dead account must not hide the others
             print(f"{a} FAILED {e}", file=sys.stderr)
+            if isinstance(e, NoFetch):  # for claude-auto, which then leaves the account out
+                (ACCOUNTS[a] / "usage-probe-failed.json").write_text(
+                    json.dumps({"t": time.time(), "why": str(e)}) + "\n")
             failed = True
             continue
         fable = "-" if u["fable"] is None else f"{u['fable']:.0f}"
