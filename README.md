@@ -44,7 +44,7 @@ You need Python 3.11+ and the `codex` and/or `claude` CLIs. `git pull` updates e
   printf "%s" "$input" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/last-statusline.json"   # $input: the JSON Claude Code passes on stdin
   ```
 
-An account that is logged in but whose subscription has ended (or whose login was revoked) fails its `claude-usage` probe, and `claude-auto` leaves it out until a probe works again; `claude-auto --which` shows why. `CLAUDE_AUTO_ONLY=C claude-auto` still opens it, to renew or log out.
+An account that is logged in but whose subscription has ended (or whose login was revoked) fails its `claude-usage` probe, and `claude-auto` leaves it out until a probe works again or a session on it reports its week; `claude-auto --which` shows why. `CLAUDE_AUTO_ONLY=C claude-auto` still opens it, to renew or log out.
 
 ## Jobs files
 

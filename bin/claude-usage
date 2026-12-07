@@ -13,8 +13,9 @@ claude-auto, so run this from cron every 10-30 min on each machine that spends t
 
 An account that is logged in but can no longer report its usage (a cancelled subscription, a
 revoked login) prints `<acct> FAILED <why>` on stderr and makes the exit code 1. When the probe ran
-and fetched nothing (NoFetch), the failure is left in <home>/usage-probe-failed.json, removed at
-the next reading that works: claude-auto stops picking the account while that file is there.
+and fetched nothing, the failure is left in <home>/usage-probe-failed.json, removed at the next
+reading that works: claude-auto stops picking the account while that file is there. A probe that
+timed out leaves no such file: it says nothing about the account.
 """
 import datetime
 import json
@@ -56,9 +57,11 @@ def epoch(iso: str | None) -> float | None:
     return datetime.datetime.fromisoformat(iso).timestamp() if iso else None
 
 
-class NoFetch(RuntimeError):
-    """`claude -p /usage` ran on the account and fetched no limits: the account cannot report its
-    usage. A timeout or a crash of the probe is not this, and says nothing about the account."""
+def write_json(path: Path, value: dict) -> None:
+    """Replace the file in one step, so claude-auto and the hud never read it half-written."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(value) + "\n")
+    os.replace(tmp, path)
 
 
 def refresh(acct: str) -> dict:
@@ -75,10 +78,14 @@ def refresh(acct: str) -> dict:
     if (c.get("fetchedAtMs") or 0) / 1000 < t0 - 900:
         # Claude Code's profile of the account says so when its subscription has ended (the
         # profile is refetched about daily, so the first failures after a cancellation lack it).
-        if cfg["oauthAccount"].get("billingType") == "none":
-            raise NoFetch(f"account {acct}: no active subscription (its profile says billingType none)")
-        raise NoFetch(f"account {acct}: /usage left no fetch from the last 15 min (rc {r.returncode}): "
-                      f"{(r.stdout + r.stderr).strip()[-300:]}")
+        ended = cfg["oauthAccount"].get("billingType") == "none"
+        why = (f"account {acct}: no active subscription (its profile says billingType none)" if ended else
+               f"account {acct}: /usage left no fetch from the last 15 min (rc {r.returncode}): "
+               f"{(r.stdout + r.stderr).strip()[-300:]}")
+        # For claude-auto, which then leaves the account out. Written here, as the probe ends, so
+        # that of two runs at once the later probe's outcome is the one left on disk.
+        write_json(ACCOUNTS[acct] / "usage-probe-failed.json", {"t": time.time(), "why": why, "ended": ended})
+        raise RuntimeError(why)
     lim = {(l["kind"], ((l.get("scope") or {}).get("model") or {}).get("display_name")): l
            for l in c["utilization"]["limits"]}
     week = lim[("weekly_all", None)]
@@ -87,7 +94,7 @@ def refresh(acct: str) -> dict:
                "week": week["percent"], "week_reset": epoch(week["resets_at"]),
                "fable": fable["percent"] if fable else None,
                "fable_reset": epoch(fable["resets_at"]) if fable else None}
-    (ACCOUNTS[acct] / "usage-probe.json").write_text(json.dumps(reading) + "\n")
+    write_json(ACCOUNTS[acct] / "usage-probe.json", reading)
     (ACCOUNTS[acct] / "usage-probe-failed.json").unlink(missing_ok=True)
     return reading
 
@@ -102,9 +109,6 @@ def main():
             u = f.result()
         except Exception as e:  # one dead account must not hide the others
             print(f"{a} FAILED {e}", file=sys.stderr)
-            if isinstance(e, NoFetch):  # for claude-auto, which then leaves the account out
-                (ACCOUNTS[a] / "usage-probe-failed.json").write_text(
-                    json.dumps({"t": time.time(), "why": str(e)}) + "\n")
             failed = True
             continue
         fable = "-" if u["fable"] is None else f"{u['fable']:.0f}"

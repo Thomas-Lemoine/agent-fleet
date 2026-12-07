@@ -25,7 +25,8 @@ An account whose last claude-usage probe failed (a cancelled subscription, a rev
 left out while another account can still be read: its last good reading only goes stale, and a
 stale "resets soon, allowance left" is the reading that wins the pick. It comes back at its next
 probe that works, or when a session on it measures its week. When every probe failed (no network
-after a wake), the failures are ignored. CLAUDE_AUTO_ONLY naming only such an account still opens it.
+after a wake), the failures are ignored, except one that says the account's subscription ended.
+CLAUDE_AUTO_ONLY naming only such an account still opens it.
 
 Launching also needs 5 GB free on the working dir's filesystem (pool_status.disk_floor): below
 that, claude-auto exits 73 with one line on stderr and starts nothing.
@@ -65,18 +66,25 @@ def logged_in(acct: str, d: Path) -> bool:
 
 
 def usage(d: Path, now: float) -> dict:
-    """{'week','week_reset','fable','seen','failed'} from the newer of the account's last statusline
-    input and its last claude-usage probe. A statusline input with no weekly reading (a session
-    that has not had a response yet) never hides the probe's: it would read as an unspent week.
-    'failed' is why the account's last probe failed (claude-usage leaves usage-probe-failed.json),
-    or None once a probe worked or a statusline input newer than the failure carries a weekly reading."""
+    """{'week','week_reset','fable','seen','failed','ended'} from the newer of the account's last
+    statusline input and its last claude-usage probe. A statusline input with no weekly reading (a
+    session that has not had a response yet) never hides the probe's: it would read as an unspent
+    week. 'failed' is why the account's last probe failed (claude-usage leaves
+    usage-probe-failed.json), or None once a probe worked or a statusline input newer than the
+    failure carries a weekly reading; 'ended' is whether that failure says the subscription ended."""
     sl, pr, fl = d / "last-statusline.json", d / "usage-probe.json", d / "usage-probe-failed.json"
     p = json.loads(pr.read_text()) if pr.exists() else {}
-    w = (json.loads(sl.read_text()).get("rate_limits") or {}).get("seven_day") or {} if sl.exists() else {}
+    # The statusline rewrites its file in place, so a read can land mid-write (empty, cut short):
+    # that is no reading, and the probe's stands.
+    try:
+        w = (json.loads(sl.read_text()).get("rate_limits") or {}).get("seven_day") or {} if sl.exists() else {}
+    except (ValueError, AttributeError):
+        w = {}
     measured = w.get("used_percentage") is not None and w.get("resets_at") is not None
-    failed = None
+    failed, ended = None, False
     if fl.exists() and not (measured and sl.stat().st_mtime > fl.stat().st_mtime):
-        failed = json.loads(fl.read_text())["why"]
+        f = json.loads(fl.read_text())
+        failed, ended = f["why"], f["ended"]
     if measured and (not pr.exists() or sl.stat().st_mtime > pr.stat().st_mtime):
         used, reset = w["used_percentage"], w["resets_at"]
     elif p:
@@ -90,7 +98,7 @@ def usage(d: Path, now: float) -> dict:
     # The Fable week (a separate cap) comes only from the probe; the statusline does not carry it.
     fable = p.get("fable") if (p.get("fable_reset") or 0) > now else (0.0 if p.get("fable") is not None else None)
     return {"week": week, "week_reset": week_reset, "fable": fable, "seen": pr.exists() or sl.exists(),
-            "failed": failed}
+            "failed": failed, "ended": ended}
 
 
 def weekly(u: dict, fable: bool) -> float:
@@ -105,9 +113,12 @@ def score(u: dict, now: float, fable: bool = False) -> float:
 
 
 def pick(table: dict, now: float, fable: bool = False, strict: bool = False) -> str:
-    # An account whose last probe failed is out while any other can be read; all failed means the
-    # prober had no network, which says nothing about the accounts.
-    table = {a: u for a, u in table.items() if u["failed"] is None} or table
+    # An account whose last probe failed is out while any other can be read. All failed means the
+    # prober had no network, which says nothing about an account, except one whose own profile
+    # says its subscription ended: that one stays out while any other is left.
+    everyone = table
+    table = ({a: u for a, u in table.items() if u["failed"] is None}
+             or {a: u for a, u in table.items() if not u["ended"]} or table)
     ok = [a for a, u in table.items() if weekly(u, fable) < WEEK_MAX]
     if ok:
         return max(ok, key=lambda a: score(table[a], now, fable))
@@ -118,7 +129,7 @@ def pick(table: dict, now: float, fable: bool = False, strict: bool = False) -> 
     left = {a: 100 - weekly(u, fable) for a, u in table.items()}
     usable = [a for a in table if left[a] > 0]
     if not usable:
-        raise SystemExit("claude-auto: every account is out of usage:\n" + render(table, now))
+        raise SystemExit("claude-auto: every account is out of usage:\n" + render(everyone, now))
     return max(usable, key=lambda a: (left[a], score(table[a], now, fable)))
 
 
@@ -183,27 +194,37 @@ def selftest():
         assert usage(b, 1e9)["week"] == 40, usage(b, 1e9)
         # A failed probe marks the account until a session measures its week after the failure.
         assert usage(b, 1e9)["failed"] is None
-        (b / "usage-probe-failed.json").write_text(json.dumps({"t": 2, "why": "no subscription"}))
-        assert usage(b, 1e9)["failed"] == "no subscription"
+        (b / "usage-probe-failed.json").write_text(json.dumps({"t": 2, "why": "no subscription", "ended": True}))
+        assert usage(b, 1e9)["failed"] == "no subscription" and usage(b, 1e9)["ended"]
         os.utime(b / "usage-probe-failed.json", (2, 2))  # older than the statusline's reading
-        assert usage(b, 1e9)["failed"] is None
+        assert usage(b, 1e9)["failed"] is None and not usage(b, 1e9)["ended"]
         (b / "last-statusline.json").write_text(json.dumps({"rate_limits": None}))  # a session that got no limits
         assert usage(b, 1e9)["failed"] == "no subscription"
+        # A statusline file caught mid-write (empty, cut short, null) is no reading, not a crash.
+        (b / "usage-probe-failed.json").unlink()
+        for torn in ("", '{"rate_limits": {"seven_', "null"):
+            (b / "last-statusline.json").write_text(torn)
+            assert usage(b, 1e9)["week"] == 99, (torn, usage(b, 1e9))
     now = 1_000_000.0
     t = {"A": {"week": 60, "week_reset": now + 24 * 3600, "seen": True},   # 40/24 = 1.67
          "B": {"week": 0, "week_reset": now + 100 * 3600, "seen": True},   # 100/100 = 1
          "C": {"week": 20, "week_reset": now + 160 * 3600, "seen": True}}  # 80/160 = 0.5
     for u in t.values():
         u["fable"] = u["failed"] = None
+        u["ended"] = False
     assert pick(t, now) == "A", pick(t, now)
-    # A's last probe failed (a cancelled plan): its stale "resets soon" reading no longer wins.
-    # With every probe failed, the failures say nothing and the pick is as before.
-    t["A"]["failed"] = "no subscription"
+    # A's last probe failed: its stale "resets soon" reading no longer wins. With every probe
+    # failed (no network), the failures say nothing and the pick is as before, unless A's failure
+    # says its subscription ended. Alone in the table (CLAUDE_AUTO_ONLY=A), A is still picked.
+    t["A"]["failed"] = "no fetch"
     assert pick(t, now) == "B", pick(t, now)
-    t["B"]["failed"] = t["C"]["failed"] = "no network"
+    t["B"]["failed"] = t["C"]["failed"] = "no fetch"
     assert pick(t, now) == "A", pick(t, now)
+    t["A"]["ended"] = True
+    assert pick(t, now) == "B", pick(t, now)
+    assert pick({"A": t["A"]}, now) == "A"
     for u in t.values():
-        u["failed"] = None
+        u["failed"], u["ended"] = None, False
     t["A"]["fable"] = 99  # A's Fable week is spent: a Fable session goes to B, others still to A
     assert pick(t, now, fable=True) == "B" and pick(t, now) == "A"
     t["A"]["week"] = 99
