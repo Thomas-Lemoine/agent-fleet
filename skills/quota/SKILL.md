@@ -26,6 +26,10 @@ codex-usage --porcelain
   account with the most room (`--which` prints the pick, `--strict` exits
   75 when every account is past the cutoff, `CLAUDE_AUTO_ONLY=B,C` limits the
   choice).
+- **A dead account:** `claude-usage` prints `<acct> FAILED <why>` and exits 1
+  for an account that can no longer report its usage (a cancelled
+  subscription, a revoked login); read the other rows as usual. `claude-auto`
+  leaves that account out until one of its probes works again.
 - **Codex:** `codex_pool.py` spreads work over every home; pass `--home` to
   skip one that is at 100%. `codex_reset.py` shows an account's reset
   credits.
