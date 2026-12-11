@@ -10,7 +10,7 @@ Python stdlib only; every tool is a single file in `bin/`.
 
 | Tool | What it does |
 |---|---|
-| `codex_pool.py` | Runs a JSONL file of prompts through `codex app-server`, one server per account and ~50 turns in flight each. Accounts share one queue; an account that runs dry hands its jobs back. A re-run resumes by job id. |
+| `codex_pool.py` | Runs a JSONL file of prompts through `codex app-server`, one server per account and at most 40 turns in flight each. Accounts share one queue; an account that runs dry hands its jobs back. A re-run resumes by job id. |
 | `claude_fleet.py` | The Claude version: each chunk of 100 prompts is one headless Claude Code session running a Workflow, so one ~400 MB process does what would otherwise be 100 `claude -p` processes of ~250 MB each. Workers get no tools (web search with `--web`). |
 | `claude_pool.py` | Same files, one `claude -p` per job. Use it for what the fleet cannot do: images, read access to a directory (`--read`), or crash isolation. |
 | `codex_ask.sh` | One `codex exec` turn that fails loudly (`CODEX FAILED: …`) instead of returning an empty or truncated answer, and leaves its whole stdout in `PROMPT_FILE.out`. For agents that relay a second opinion. |

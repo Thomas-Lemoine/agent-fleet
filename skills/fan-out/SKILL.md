@@ -66,12 +66,12 @@ codex_pool.py prompts.jsonl --model gpt-6-astra --effort high --web cached
   state the output format you want back. `--shell` is for audits over
   files, where the worker greps a directory you name. A job may carry
   `"images": [absolute paths]`.
-- **Width:** `--concurrency` (default 50) and `--chunk` (default 100) are
+- **Width:** `--concurrency` (default 40) and `--chunk` (default 100) are
   per account, and the default is every logged-in `~/.codex*` home. Every
-  pool on the machine also shares 50 turns per account (lock files in
+  pool on the machine also shares 40 turns per account (lock files in
   `~/.cache/codex-slots`): a second pool on the same accounts waits for
   slots and splits them evenly with the first, instead of stacking past the
-  ceiling into 429s. More width means more accounts, not more concurrency.
+  cap into 429s. More width means more accounts, not more concurrency.
   Slots are per machine, so pools on two machines sharing an account still
   stack.
 - **Resume:** re-running the same command skips ids already `ok` in the
@@ -184,10 +184,12 @@ CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS=32 CLAUDE_CODE_PRINT_BG_WAIT_CEILING_
 
 ## Ceilings (measured, one IP)
 
-- **~50 concurrent codex turns per account is the full-speed ceiling.**
+- **~50 concurrent codex turns per account is OpenAI's throttle line.**
   Above it codex's websocket connect gets HTTP 403 and falls back to plain
   HTTP: turns still succeed, but median latency went 14 s → 40 s at 100 →
-  75 s at 150 per account, so throughput falls.
+  75 s at 150 per account. The pool caps each machine at 40 per account
+  (and refuses a higher `--concurrency`) to stay under that line rather
+  than push through it; pools on two machines sharing an account add up.
 - **IP is not the key.** 450 concurrent (3 accounts × 150) from one IP,
   zero HTTP 429s. Scale by adding accounts, never by proxies.
 - **Quota** (5 h / weekly) is per account and shared between local and
@@ -204,7 +206,7 @@ CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS=32 CLAUDE_CODE_PRINT_BG_WAIT_CEILING_
   that each search many times failed 70 of 84 jobs on one account with the
   tool router's `429 Rate limit exceeded` (not retried by the pool). Size
   `--web live` swarms by searches per minute: start search-in-a-loop
-  workers at ~10 per account, 50+ only for one-search workers.
+  workers at ~10 per account, up to the cap of 40 only for one-search workers.
 
 ## Models and effort
 
