@@ -2,7 +2,7 @@
 """Run many independent codex prompts concurrently through `codex app-server`.
 
     codex_pool.py PROMPTS.jsonl [-o results.jsonl] [--model gpt-6-astra]
-                  [--effort high] [--web cached] [--concurrency 50] [--shell]
+                  [--effort high] [--web cached] [--concurrency 40] [--shell]
                   [--home ~/.codex --home ~/.codex-b ...]
 
 PROMPTS.jsonl: one {"id": ..., "prompt": ...} per line, ids unique, plus an
@@ -44,10 +44,12 @@ from pool_status import disk_floor, publish
 # CODEX_BIN overrides the system codex (e.g. a newer private install a new model needs)
 CODEX = os.environ.get("CODEX_BIN") or next(p for p in ("/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/usr/bin/codex") if os.path.exists(p))
 
-# Turns in flight per account across every pool on this machine. ~50 is the full-speed ceiling
-# (fan-out skill, measured 2026-09-06): past it latency grows faster than width (50 at 14 s is
-# 3.6 turns/s, 150 at 75 s is 2), and five pools stacked past it drew 429s (2026-10-15).
-ACCOUNT_CAP = 50
+# Turns in flight per account across every pool on this machine. Above ~50 the websocket connect
+# gets HTTP 403 and codex silently falls back to HTTP (fan-out skill, measured 2026-09-06); the pool
+# never sees that 403, so the cap sits below it to stay out of OpenAI's throttle rather than push
+# through it (Thomas, 2026-12-11: "yeah fine 40"). Five pools stacked past the old cap of 50 drew
+# 429s (2026-10-15). Slots are per machine: pools on two machines sharing an account add up.
+ACCOUNT_CAP = 40
 SLOTS = os.path.expanduser("~/.cache/codex-slots")
 
 
@@ -336,7 +338,7 @@ def main():
     ap.add_argument("--effort", default="high", help="low|medium|high|xhigh|max (ultra needs collab, not this)")
     ap.add_argument("--web", default="cached", help="disabled|cached|indexed|live")
     ap.add_argument("--home", action="append", help="CODEX_HOME of an account; repeatable (default: every logged-in ~/.codex*)")
-    ap.add_argument("--concurrency", type=int, default=50, help="turns in flight per account")
+    ap.add_argument("--concurrency", type=int, default=ACCOUNT_CAP, help="turns in flight per account")
     ap.add_argument("--chunk", type=int, default=100, help="restart each server after this many jobs (>= concurrency)")
     ap.add_argument("--cwd", default=os.getcwd(), help="thread cwd (read-only; never written to)")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per turn, thread start to final answer")
@@ -345,6 +347,8 @@ def main():
     a = ap.parse_args()
     if min(a.concurrency, a.chunk, a.timeout) <= 0 or a.retries < 0:
         ap.error("concurrency, chunk and timeout must be positive; retries non-negative")
+    if a.concurrency > ACCOUNT_CAP:  # width past the cap would add nothing, so say so
+        ap.error(f"--concurrency {a.concurrency} is above the per-account cap of {ACCOUNT_CAP}")
     a.chunk = max(a.chunk, a.concurrency)  # a chunk smaller than the width would cap the width
 
     # Default: every ~/.codex* that is logged in. An explicit --home must be.
@@ -354,7 +358,7 @@ def main():
     if not homes or any(not os.path.exists(os.path.join(h, "auth.json")) for h in homes):
         ap.error(f"no logged-in account homes among {homes or candidates} (codex login with CODEX_HOME set)")
 
-    # A slot file stays open per account per slot: 4 accounts at the cap is 200 fds, near macOS's 256.
+    # A slot file stays open per account per slot: 4 accounts at the cap is 160 fds, a good share of macOS's default 256.
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     want = 4096 if hard == resource.RLIM_INFINITY else min(hard, 4096)
     resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, want), hard))
