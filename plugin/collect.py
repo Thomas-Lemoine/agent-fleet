@@ -188,11 +188,12 @@ def machine():
 
 
 def remote_machine(host):
-    with open(__file__) as f:
-        src = f.read()
+    """host's stats, or {"error": why}: never raises, as collect() keys every remote's entry."""
     ssh = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={HOME}/.ssh/cm-hud-%C",
            "-o", "ControlPersist=10m", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host]
     try:
+        with open(__file__) as f:
+            src = f.read()
         p = subprocess.run(ssh + ["python3", "-", "--machine"], input=src, capture_output=True,
                            text=True, timeout=15)
         if p.returncode != 0:
@@ -438,7 +439,7 @@ def main():
             prev = {}
         if time.time() - prev.get("t", 0) < ttl:
             return
-        snap = collect(prev, list(dict.fromkeys(args.remote)), args.archive)
+        snap = collect(prev, [h for h in dict.fromkeys(args.remote) if h], args.archive)
         tmp = SNAPSHOT + ".tmp"
         with open(tmp, "w") as f:
             json.dump(snap, f, separators=(",", ":"))

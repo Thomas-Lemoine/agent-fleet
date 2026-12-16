@@ -110,7 +110,8 @@ test('the band fits its width and the pane shows every section', { timeoutMs: 30
   // A 12-row pane (a short split) keeps quota, the machines and the fan-out, in the rows it has.
   const short = await rowsOf(await $.ui.mount(paneAt('terminal', 60, 12)))
   expect(short.length).toBeLessThanOrEqual(12)
-  for (const part of ['A●', 'Codex', 'mac', 'box', 'box2', '⇶ 60', 'gaps']) expect(short.join('\n')).toContain(part)
+  for (const part of ['A●', 'Codex', 'mac', 'box2', '⇶ 60', 'gaps']) expect(short.join('\n')).toContain(part)
+  expect(short.join('\n')).toMatch(/\bbox\b/) // box itself, not only as part of box2
 
   // Short and wide (inline above the prompt): two columns side by side.
   const wide2 = await rowsOf(await $.ui.mount(paneAt('terminal', 180, 14)))
