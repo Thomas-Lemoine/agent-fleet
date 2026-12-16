@@ -17,8 +17,8 @@ import { relayGuard } from './relay'
 // A headless run (`claude -p`) draws nothing; one that starts agents (a Workflow fleet) beats
 // them, so they count in every session's fan-out. Each session also puts the rate limits it
 // measures in its beat, which is how the collector reads Claude quota in near real time.
-// Options (userConfig): `remote`, an ssh host shown as a second machine; `archive`, an sftp
-// rclone remote whose free space is shown.
+// Options (userConfig): `remote`, ssh hosts (comma-separated) shown as machines after this one;
+// `archive`, an sftp rclone remote whose free space is shown.
 
 const PANE = 'hud'
 const POLL_MS = 2_000
@@ -156,13 +156,15 @@ function bandLine(s: HudSnapshot, me: string, n: number, tier: number): Line {
   }
   for (const [name, m] of machines) {
     out.push(tier < 2 || name === machines[0]?.[0] ? SEP : dim(' '))
-    const label = tier < 3 ? name : name.charAt(0)
+    // Tightest: the initial, keeping a trailing number so box and box2 stay apart.
+    const label = tier < 3 ? name : name.charAt(0) + (name.match(/\d+$/)?.[0] ?? '')
     if (!isUp(m)) {
       out.push({ t: `${label} ✕`, c: COLOR.hot })
     } else if (tier < 2) {
       out.push(dim(`${label} `), num('cpu', m.cpu), dim('·'), num('mem', m.mem))
     } else {
-      out.push(dim(label), num('mem', m.mem))
+      // A space after a trailing digit, or box2 at 45% reads as box245.
+      out.push(dim(/\d$/.test(label) ? `${label} ` : label), num('mem', m.mem))
     }
   }
   if (n > 0) out.push(SEP, { t: tier === 0 ? `⇶ ${n} agents` : `⇶${n}`, bold: true })
@@ -719,7 +721,9 @@ export const register: Register = (on, options) => {
   pkillGuard(on)
   const { remote, archive } = options
   self.collectArgs = [
-    ...(typeof remote === 'string' && remote ? ['--remote', remote] : []),
+    ...(typeof remote === 'string'
+      ? remote.split(',').map(h => h.trim()).filter(Boolean).flatMap(h => ['--remote', h])
+      : []),
     ...(typeof archive === 'string' && archive ? ['--archive', archive] : []),
   ]
 

@@ -75,7 +75,7 @@ They read `~/.config/agent-fleet/local.md` if it exists. Put your own setup ther
 `plugin/` is a Claude Code plugin, `agent-fleet`:
 
 - **The `pkill -f` / `pgrep -f` guard.** Denies a Bash (or Monitor) command where `pkill` or `pgrep` appears with `-f`, `--full` or a cluster like `-9f` or `-fl` after it, in every session and subagent: bare, after `&&` or `;`, inside `ssh host '…'`, behind `sudo` or `xargs`. `-f` matches whole command lines, so `pkill -f` kills its own shell and other sessions' processes that mention the pattern, and `pgrep -f` always finds its own shell, so a wait like `until ! pgrep -f job` never ends. The deny says to record `$!` or a pidfile at launch, kill that PID, and wait with `while kill -0 PID`. `pkill name`, `pgrep name`, and text handed to grep, sed, git or gh still run. It reads the command, not a script it runs.
-- **The hud.** Claude and codex quota per account, this machine's cpu, memory and disk (and one remote machine's), running pools, and the session's subagents. It draws as a band above the prompt, plus a pane (docked beside the transcript in the fullscreen TUI); `/hud` toggles the pane.
+- **The hud.** Claude and codex quota per account, this machine's cpu, memory and disk (and those of the remote machines you name), running pools, and the session's subagents. It draws as a band above the prompt, plus a pane (docked beside the transcript in the fullscreen TUI); `/hud` toggles the pane.
 - **`agent-fleet:astra` and `agent-fleet:sol`.** Haiku subagents that run a task through `codex_ask.sh` (GPT-6 Astra, GPT-6.1 Sol). Their descriptions tell Claude to use them only when you ask for that model by name, and they need a working codex login. The plugin hands the caller `codex_ask.sh`'s own output (the `PROMPT_FILE.out` it leaves; the relay's command runs as written, which auto mode needs) in place of the relay's message, or the relay's `CODEX FAILED:` line, so a relay cannot pass off its own answer as GPT's.
 
 Run `install.sh` first: the plugin calls `codex_ask.sh` and `codex-usage` from PATH, and shows accounts with no live session from `claude-usage`'s `usage-probe.json`. Then, at a Claude Code prompt:
@@ -84,7 +84,7 @@ Run `install.sh` first: the plugin calls `codex_ask.sh` and `codex-usage` from P
 /plugin install agent-fleet --marketplace Thomas-Lemoine/agent-fleet
 ```
 
-Options, set in `/config`: `remote`, an ssh host the hud shows as a second machine, and `archive`, an rclone remote whose free space it shows. To run the plugin from a checkout instead, so edits reload live, set `CLAUDE_CODE_PLUGIN_DIRS` to the `plugin` folder in the `env` block of `~/.claude/settings.json`, and the options under `pluginConfigs["agent-fleet"].options`.
+Options, set in `/config`: `remote`, ssh hosts (comma-separated, say `box,box2`) the hud shows after this machine, and `archive`, an rclone remote whose free space it shows. To run the plugin from a checkout instead, so edits reload live, set `CLAUDE_CODE_PLUGIN_DIRS` to the `plugin` folder in the `env` block of `~/.claude/settings.json`, and the options under `pluginConfigs["agent-fleet"].options`.
 
 ## Tests
 

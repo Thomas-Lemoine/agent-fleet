@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """One snapshot of accounts, machines and fan-outs for the agent-fleet plugin's hud.
 
-    collect.py [--ttl S] [--remote HOST] [--archive REMOTE]
-        refresh ~/.cache/hud/snapshot-v5.json unless it is under S seconds old; HOST is an ssh
-        host shown as a second machine, REMOTE an sftp rclone remote whose free space is shown
+    collect.py [--ttl S] [--remote HOST]... [--archive REMOTE]
+        refresh ~/.cache/hud/snapshot-v5.json unless it is under S seconds old; each HOST is an
+        ssh host shown as a machine after this one, in the order given, REMOTE an sftp rclone
+        remote whose free space is shown
     collect.py --machine
         print this machine's stats as one JSON line (the remote half, run over ssh)
 
@@ -187,11 +188,12 @@ def machine():
 
 
 def remote_machine(host):
-    with open(__file__) as f:
-        src = f.read()
+    """host's stats, or {"error": why}: never raises, as collect() keys every remote's entry."""
     ssh = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={HOME}/.ssh/cm-hud-%C",
            "-o", "ControlPersist=10m", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host]
     try:
+        with open(__file__) as f:
+            src = f.read()
         p = subprocess.run(ssh + ["python3", "-", "--machine"], input=src, capture_output=True,
                            text=True, timeout=15)
         if p.returncode != 0:
@@ -343,10 +345,10 @@ def muted(beats, tabs):
     return out
 
 
-def collect(prev, remote, archive_name):
+def collect(prev, remotes, archive_name):
     t0, c0 = time.time(), (resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN))
     machines, side = {}, {}
-    # The slow reads (ssh to the remote, the archive, codex-usage, Ghostty's AppleScript) run
+    # The slow reads (ssh to each remote, the archive, codex-usage, Ghostty's AppleScript) run
     # beside this machine's own, each in a thread.
     def reading(key, f, *args):
         """A side reading; a failure is kept with its time and why, so it waits its turn to retry."""
@@ -356,8 +358,8 @@ def collect(prev, remote, archive_name):
             side[key] = {"t": time.time(), "error": f"{type(e).__name__}: {e}"[:120]}
 
     jobs = {}
-    if remote:
-        jobs["remote"] = lambda: machines.__setitem__(remote, remote_machine(remote))
+    for host in remotes:
+        jobs[f"remote:{host}"] = lambda host=host: machines.__setitem__(host, remote_machine(host))
     arch = prev.get("archive") or {}
     if archive_name and (arch.get("name", archive_name) != archive_name
                          or time.time() - arch.get("t", 0) > (ARCHIVE_RETRY if "error" in arch else ARCHIVE_EVERY)):
@@ -376,8 +378,9 @@ def collect(prev, remote, archive_name):
         here = {"error": f"{type(e).__name__}: {e}"[:120], "pools": pools()}
     for th in threads:
         th.join()
-    # This machine first, whichever thread finished first: readers take the first as local.
-    machines = {LOCAL: here, **machines}
+    # This machine first, then the remotes as given, whichever thread finished first: readers take
+    # the first as local.
+    machines = {LOCAL: here, **{host: machines[host] for host in remotes}}
     # A failed codex-usage keeps the last accounts and says why; a success records when.
     got = side.get("codex")
     if got is None:
@@ -413,7 +416,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--machine", action="store_true")
     ap.add_argument("--ttl", type=float, default=8.0)
-    ap.add_argument("--remote", default="")
+    ap.add_argument("--remote", action="append", default=[])
     ap.add_argument("--archive", default="")
     args = ap.parse_args()
     if args.machine:
@@ -436,7 +439,7 @@ def main():
             prev = {}
         if time.time() - prev.get("t", 0) < ttl:
             return
-        snap = collect(prev, args.remote, args.archive)
+        snap = collect(prev, [h for h in dict.fromkeys(args.remote) if h], args.archive)
         tmp = SNAPSHOT + ".tmp"
         with open(tmp, "w") as f:
             json.dump(snap, f, separators=(",", ":"))

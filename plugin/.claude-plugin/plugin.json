@@ -7,8 +7,8 @@
   "userConfig": {
     "remote": {
       "type": "string",
-      "title": "Remote machine",
-      "description": "An ssh host (a Host in ~/.ssh/config) whose cpu, memory, disk and pools the hud shows beside this machine's. Empty: none.",
+      "title": "Remote machines",
+      "description": "Ssh hosts (Hosts in ~/.ssh/config), comma-separated, whose cpu, memory, disk and pools the hud shows after this machine's, in that order. Empty: none.",
       "default": ""
     },
     "archive": {
