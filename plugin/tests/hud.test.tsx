@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { HudSnapshot } from '../types'
 
 // A snapshot as collect.py writes it: account A hot on its week, codex nearly dry with d logged
-// out, the box unreachable, one codex pool halfway and a claude pool with 4 jobs in flight.
+// out, the box unreachable and box2 up, one codex pool halfway and a claude pool with 4 jobs in flight.
 const now = Date.now() / 1000
 const SNAP: HudSnapshot = {
   t: now,
@@ -18,6 +18,10 @@ const SNAP: HudSnapshot = {
                 failed: 0, inflight: 4, started: now - 60, t: now }],
     },
     box: { error: 'ssh: connect to host box port 22: Operation timed out' },
+    box2: {
+      t: now, ncpu: 4, load: 0.2, cpu: 3, mem: 12, mem_total: 8, swap: 0, agents_gb: 0, disk: [70, 75],
+      claude: {}, codex: {}, pools: [],
+    },
   },
   claude: {
     A: { t: now, week: 96, week_reset: now + 86400 * 3, fable: 11 },
@@ -84,6 +88,7 @@ test('the band fits its width and the pane shows every section', { timeoutMs: 30
   expect(wideText).toContain('claude A')
   expect(wideText).toContain('codex a 100 b 97 d ✕')
   expect(wideText).toContain('box ✕')
+  expect(wideText).toContain('box2 3·12')
   expect(wideText).toContain('⇶ 60 agents') // 6 headless + 50 codex pool turns + 4 claude pool jobs
   await wide.unmount()
 
@@ -91,20 +96,21 @@ test('the band fits its width and the pane shows every section', { timeoutMs: 30
   const narrowText = (await narrow.findAll({ type: 'Text' })).map(t => t.text).join('')
   expect(narrowText).not.toContain('claude')
   expect(narrowText).toContain('cx97') // tight tiers show the live codex account with the most room
+  expect(narrowText).toContain('b ✕ b2 12') // box2's initial keeps its digit, apart from its number
   await narrow.unmount()
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const text = (await rowsOf(await $.ui.mount(paneAt(surface, 52, 60)))).join('\n')
-    for (const part of ['Claude', 'Codex', 'd ✕ logged out (401)', 'mac', 'Fan-out', '100/200', 'disk 52G', 'archive 1006G free of 1024G', '✕ ssh: connect to host box']) {
+    for (const part of ['Claude', 'Codex', 'd ✕ logged out (401)', 'mac', 'box2', 'disk 70G', 'Fan-out', '100/200', 'disk 52G', 'archive 1006G free of 1024G', '✕ ssh: connect to host box']) {
       expect(text).toContain(part)
     }
     expect(text).toContain('gpt-6-sol · in flight a 30 b 20') // room for each pool's detail row
   }
 
-  // A 12-row pane (a short split) keeps quota, both machines and the fan-out, in the rows it has.
+  // A 12-row pane (a short split) keeps quota, the machines and the fan-out, in the rows it has.
   const short = await rowsOf(await $.ui.mount(paneAt('terminal', 60, 12)))
   expect(short.length).toBeLessThanOrEqual(12)
-  for (const part of ['A●', 'Codex', 'mac', 'box', '⇶ 60', 'gaps']) expect(short.join('\n')).toContain(part)
+  for (const part of ['A●', 'Codex', 'mac', 'box', 'box2', '⇶ 60', 'gaps']) expect(short.join('\n')).toContain(part)
 
   // Short and wide (inline above the prompt): two columns side by side.
   const wide2 = await rowsOf(await $.ui.mount(paneAt('terminal', 180, 14)))
