@@ -60,7 +60,7 @@ def run_job(job: dict, args, cwd: str) -> dict | None:
         cmd += ["--add-dir", os.path.expanduser(d)]
     if tools:
         cmd += ["--allowedTools", tools]
-    # A main session's cache lasts an hour and its writes bill at 2x input; a job is over in minutes, so
+    # A main session's cache lasts an hour and its writes bill at 2x input; most jobs are over in minutes, so
     # it takes the five-minute cache, written at 1.25x (12 Opus jobs on 2026-12-23: 27% cheaper).
     env = {**os.environ, "FORCE_PROMPT_CACHING_5M": "1"}
     t0, attempts = time.time(), 0
