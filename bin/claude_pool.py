@@ -60,6 +60,9 @@ def run_job(job: dict, args, cwd: str) -> dict | None:
         cmd += ["--add-dir", os.path.expanduser(d)]
     if tools:
         cmd += ["--allowedTools", tools]
+    # A main session's cache lasts an hour and its writes bill at 2x input; a job is over in minutes, so
+    # it takes the five-minute cache, written at 1.25x (12 Opus jobs on 2026-12-23: 27% cheaper).
+    env = {**os.environ, "FORCE_PROMPT_CACHING_5M": "1"}
     t0, attempts = time.time(), 0
     while True:
         if STOP.is_set():
@@ -67,7 +70,7 @@ def run_job(job: dict, args, cwd: str) -> dict | None:
         attempts += 1
         try:
             p = subprocess.run(cmd, input=job["prompt"], capture_output=True, text=True,
-                               cwd=cwd, timeout=args.timeout)
+                               cwd=cwd, timeout=args.timeout, env=env)
         except subprocess.TimeoutExpired:
             return {"id": job["id"], "ok": False, "error": f"timeout {args.timeout}s",
                     "attempts": attempts, "s": round(time.time() - t0)}

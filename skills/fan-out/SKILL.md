@@ -130,6 +130,14 @@ claude_fleet.py prompts.jsonl --model opus --effort high --concurrency 16
   the same 9k-token prefix each paid their own cache write. Separate
   `claude -p` processes do share a common prefix. For a fleet that all
   reads one big document, give the workers the gist, or use claude_pool.
+- **A subagent's cache lasts five minutes** (a main session's lasts an hour).
+  One that sits on CI, a long command or another agent for longer writes its
+  whole context again on its next step: on 2026-12-22 one session's 237
+  subagents did so 158 times, for 35M tokens. A subagent never waits: it
+  starts the slow thing, reports, and ends, and the main session waits. Keep
+  its task small enough to end well before 300k tokens of context, since every
+  step rereads all of it. The pools' one-shot jobs take the five-minute cache
+  too (`FORCE_PROMPT_CACHING_5M`), whose writes are cheaper.
 - **Lean context:** run from a neutral directory, never inside a repo whose
   CLAUDE.md/AGENTS.md would add ~45k tokens to every agent. The tools
   already do this.
